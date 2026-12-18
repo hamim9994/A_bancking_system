@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  NODE_VERSION: '22'
+  PNPM_VERSION: '9.15.0'
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/oms?schema=public
+  FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
+  FIREBASE_PROJECT_ID: demo-project
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oms
+        ports:
+          5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oms"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+        working-directory: ./backend
+      - run: pnpm db:migrate
+        working-directory: ./backend
+      - run: pnpm test
+        working-directory: ./backend
+        env:
+          FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
+
+  frontend-tests:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+        working-directory: ./frontend
+
+  e2e-tests:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-tests]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oms
+        ports:
+          5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oms"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+        working-directory: ./backend
+      - run: pnpm db:migrate
+        working-directory: ./backend
+      - run: pnpm db:seed
+        working-directory: ./backend
+      - name: Build frontend
+        run: pnpm build
+        working-directory: ./frontend
+      - name: Start backend
+        working-directory: ./backend
+        run: |
+          nohup pnpm start > "$RUNNER_TEMP/backend.log" 2>&1 < /dev/null &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/backend.log"
+          exit 1
+      - name: Start outbox worker
+        working-directory: ./backend
+        run: |
+          nohup pnpm worker:reconcile > "$RUNNER_TEMP/worker.log" 2>&1 < /dev/null &
+      - name: Start frontend
+        working-directory: ./frontend
+        run: |
+          nohup pnpm preview > "$RUNNER_TEMP/frontend.log" 2>&1 < /dev/null &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4173/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/frontend.log"
+          exit 1
+      - run: pnpm test:e2e
+        working-directory: ./frontend

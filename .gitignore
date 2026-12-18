@@ -221,3 +221,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Node / TypeScript / Prisma / pnpm workspace ---
+node_modules/
+.pnpm-store/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+backend/.env
+frontend/.env
+.env.local
+.env.*.local
+.worktrees/
+
+# Firebase service-account private keys (never commit credentials)
+*firebase-adminsdk*.json
+serviceAccountKey.json
+

@@ -1,0 +1,86 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          BigInt    @id @default(autoincrement())
+  firebaseUid String?   @unique @map("firebase_uid") @db.VarChar(128)
+  email       String    @unique
+  displayName String?   @map("display_name") @db.VarChar(255)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  orders      Order[]
+  payments    Payment[]
+}
+
+model Order {
+  id            BigInt    @id @default(autoincrement())
+  userId        BigInt    @map("user_id")
+  amountMinor   BigInt    @map("amount_minor")
+  currency      String    @db.Char(3)
+  status        String    @db.VarChar(20)
+  description   String?   @db.VarChar(255)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  payments      Payment[]
+  user          User      @relation(fields: [userId], references: [id])
+  @@map("orders")
+}
+
+model Payment {
+  id                     BigInt   @id @default(autoincrement())
+  publicId               String   @unique @map("public_id") @db.VarChar(32)
+  orderId                BigInt   @map("order_id")
+  userId                 BigInt   @map("user_id")
+  amountMinor            BigInt   @map("amount_minor")
+  currency               String   @db.Char(3)
+  paymentMethod          String   @map("payment_method") @db.VarChar(20)
+  status                 String   @db.VarChar(20)
+  providerTransactionId  String?  @map("provider_transaction_id") @db.VarChar(255)
+  idempotencyKeyId       BigInt?  @map("idempotency_key_id")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  order                  Order    @relation(fields: [orderId], references: [id])
+  user                   User     @relation(fields: [userId], references: [id])
+  @@index([userId], map: "payments_user_id_idx")
+  @@map("payments")
+}
+
+model IdempotencyKey {
+  id             BigInt   @id @default(autoincrement())
+  userId         BigInt   @map("user_id")
+  endpoint       String   @db.VarChar(100)
+  key            String   @db.VarChar(255)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  status         String   @db.VarChar(20)
+  paymentId      BigInt?  @map("payment_id")
+  responseStatus Int?     @map("response_status")
+  response       Json?
+  attemptCount   Int      @default(0) @map("attempt_count")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  @@unique([userId, endpoint, key], map: "idempotency_scope_uq")
+  @@map("idempotency_keys")
+}
+
+model PaymentOutbox {
+  id            BigInt   @id @default(autoincrement())
+  paymentId     BigInt   @map("payment_id")
+  providerKey   String   @unique @map("provider_key") @db.VarChar(255)
+  payload       Json
+  status        String   @default("PENDING") @db.VarChar(20)
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil   DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastError     String?  @map("last_error")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  @@map("payment_outbox")
+}
